@@ -46,6 +46,7 @@
 #include "thread.h"
 #include "timeman.h"
 #include "tt.h"
+#include "tune.h"
 #include "types.h"
 #include "uci.h"
 #include "ucioption.h"
@@ -69,6 +70,21 @@ void syzygy_extend_pv(const OptionsMap&            options,
 using namespace Search;
 
 namespace {
+
+// Step 10 tuning parameters. With these defaults the search is identical to master.
+// Null move condition.
+int nmpDepthMul = 14, nmpEvalBase = 368;
+// Null move reduction: R = (nmpRBase + nmpRDepth * depth) / 768 is 7 + depth / 3.
+int nmpRBase = 5376, nmpRDepth = 256;
+// Near-miss reduction in 4096ths of a ply:
+// (nnBase - nnMiss * (beta - nullValue) + nnDepth * depth) / 4096
+// is 1 for a miss of 1..57 and 0 beyond, at every depth.
+int nnBase = 8200, nnMiss = 72, nnDepth = 0;
+
+TUNE(nmpDepthMul, nmpEvalBase, nmpRBase, nmpRDepth);
+TUNE(SetRange(4096, 12304), nnBase);
+TUNE(SetRange(24, 120), nnMiss);
+TUNE(SetRange(-200, 200), nnDepth);
 
 constexpr u64 NODES_LIMIT_OUTPUT = 10'000'000;
 
@@ -1023,14 +1039,16 @@ Value Search::Worker::search(
 
     // Step 10. Null move search with verification search
     if (cutNode
-        && ss->staticEval + 50 * ss->priorNMPFailHigh >= beta - 14 * depth - 46 * improving + 368
+        && ss->staticEval + 50 * ss->priorNMPFailHigh
+             >= beta - nmpDepthMul * depth - 46 * improving + nmpEvalBase
         && !excludedMove && pos.non_pawn_material(us) && ss->ply >= nmpMinPly && beta >= -2028)
     {
         assert((ss - 1)->currentMove != Move::null());
 
         // Null move dynamic reduction based on depth
         // Odd threads reduce one ply less
-        Depth R = 7 + depth / 3 + std::clamp((ss->staticEval - beta) / 261, 0, ss->ply / 2)
+        Depth R = (nmpRBase + nmpRDepth * depth) / 768
+                + std::clamp((ss->staticEval - beta) / 261, 0, ss->ply / 2)
                 - int(threadIdx & 1);
         R -= seekMate * R / 2;
         do_null_move(pos, ss);
@@ -1066,9 +1084,11 @@ Value Search::Worker::search(
             }
         }
         // If the null move search only just failed low, a real move is likely
-        // to hold beta, so search the rest of the node one ply shallower.
-        else if (nullValue < beta && nullValue >= beta - 57 && depth >= 2)
-            depth--;
+        // to hold beta, so search the rest of the node shallower: by more the
+        // nearer the miss.
+        else if (nullValue < beta)
+            depth -= std::clamp(
+              (nnBase - nnMiss * (beta - nullValue) + nnDepth * depth) / 4096, 0, depth - 1);
     }
 
     improving |= ss->staticEval >= beta;
