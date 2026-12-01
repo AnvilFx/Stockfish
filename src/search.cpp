@@ -1069,6 +1069,10 @@ Value Search::Worker::search(
         // to hold beta, so search the rest of the node one ply shallower.
         else if (nullValue < beta && nullValue >= beta - 57 && depth >= 2)
             depth--;
+        // If instead it failed low by a wide margin, the opponent has a
+        // serious threat, so search the rest of the node one ply deeper.
+        else if (nullValue <= beta - 300)
+            depth++;
     }
 
     improving |= ss->staticEval >= beta;
