@@ -167,6 +167,29 @@ bool is_shuffling(Move move, Stack* const ss, const Position& pos) {
         && (ss - 2)->currentMove.from_sq() == (ss - 4)->currentMove.to_sq();
 }
 
+// Gain from capturing the piece the opponent just moved, which a null move
+// would let it save.
+int last_moved_gain(const Position& pos, Square prevSq) {
+    if (prevSq == SQ_NONE)
+        return 0;
+
+    Color    us        = pos.side_to_move();
+    Piece    pc        = pos.piece_on(prevSq);
+    Bitboard attackers = pos.attackers_to(prevSq);
+
+    if (pc == NO_PIECE || type_of(pc) == KING || !(attackers & pos.pieces(us)))
+        return 0;
+
+    if (!(attackers & pos.pieces(~us)))
+        return PieceValue[pc];
+
+    for (PieceType pt : {PAWN, KNIGHT, BISHOP, ROOK, QUEEN})
+        if (attackers & pos.pieces(us, pt))
+            return std::max(PieceValue[pc] - PieceValue[pt], 0);
+
+    return 0;
+}
+
 }  // namespace
 
 Search::Worker::Worker(SharedState&                   sharedState,
@@ -1024,7 +1047,8 @@ Value Search::Worker::search(
     // Step 10. Null move search with verification search
     if (cutNode
         && ss->staticEval + 50 * ss->priorNMPFailHigh >= beta - 14 * depth - 46 * improving + 368
-        && !excludedMove && pos.non_pawn_material(us) && ss->ply >= nmpMinPly && beta >= -2028)
+        && !excludedMove && pos.non_pawn_material(us) && ss->ply >= nmpMinPly && beta >= -2028
+        && last_moved_gain(pos, prevSq) <= std::max(ss->staticEval - beta, 0))
     {
         assert((ss - 1)->currentMove != Move::null());
 
