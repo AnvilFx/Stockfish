@@ -1037,6 +1037,13 @@ Value Search::Worker::search(
 
         Value nullValue = -search<NonPV>(pos, ss + 1, -beta, -beta + 1, depth - R, false);
 
+        // A null move search that fails low only gives an upper bound, so a near
+        // miss is trusted only if a quiescence search confirms that the null
+        // move score is not far below beta.
+        Value probeBeta = beta - 240;
+        bool  nearMiss  = nullValue < beta && nullValue >= beta - 57 && depth >= 2
+                       && -qsearch<NonPV>(pos, ss + 1, -probeBeta, -probeBeta + 1) >= probeBeta;
+
         undo_null_move(pos);
 
         // Do not return unproven mate or TB scores
@@ -1068,7 +1075,7 @@ Value Search::Worker::search(
         // If the null move search only just failed low, a real move is likely
         // to hold beta, so search the rest of the node one ply shallower, or
         // two plies shallower from depth 12 and up.
-        else if (nullValue < beta && nullValue >= beta - 57 && depth >= 2)
+        else if (nearMiss)
             depth -= 1 + (depth >= 12);
     }
 
