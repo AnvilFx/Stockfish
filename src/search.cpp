@@ -816,6 +816,7 @@ Value Search::Worker::search(
     ss->statScore              = 0;
     (ss + 2)->cutoffCnt        = 0;
     (ss + 1)->priorNMPFailHigh = 0;
+    ss->evalRecord             = VALUE_NONE;
 
     const auto correctionValue = correction_value(*this, pos, ss);
 
@@ -876,6 +877,23 @@ Value Search::Worker::search(
         depth++;
     if (priorReduction >= 2 && depth >= 2 && ss->staticEval + (ss - 1)->staticEval > 166)
         depth--;
+
+    // A reduced move whose static eval gain beats that of every reduced
+    // sibling before it gets one ply back, unless the hindsight rule above
+    // already gave it one.
+    if (priorReduction >= 1 && !ss->inCheck && !(ss - 1)->inCheck && !(ss - 1)->excludedMove)
+    {
+        Value gain = -(ss->staticEval + (ss - 1)->staticEval);
+
+        if (!is_valid((ss - 1)->evalRecord))
+            (ss - 1)->evalRecord = gain;
+        else if (gain > (ss - 1)->evalRecord)
+        {
+            (ss - 1)->evalRecord = gain;
+            if (priorReduction < 3 || opponentWorsening)
+                depth++;
+        }
+    }
 
     // Step 6. At non-PV nodes we check for an early TT cutoff. Note that we
     //         always check the validity of the TT value because of access races.
