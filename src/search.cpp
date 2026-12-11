@@ -914,6 +914,10 @@ Value Search::Worker::search(
     // Hindsight adjustment of reductions based on static evaluation difference
     if (priorReduction >= 3 && !opponentWorsening)
         depth++;
+    // A reduced move whose static evaluation already clears the parent's alpha
+    // can change the parent's result, so it is searched one ply deeper.
+    else if (priorReduction >= 2 && !is_decisive(beta) && ss->staticEval < beta - 150)
+        depth++;
     if (priorReduction >= 2 && depth >= 2 && ss->staticEval + (ss - 1)->staticEval > 166)
         depth--;
 
